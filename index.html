@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veer Zone Web</title>
+<style>
+:root{--bg:#fff;--fg:#111827;--card:#f8fafc;--bd:#e2e8f0;--call:#16a34a;--put:#dc2626;--acc:#2563eb;--atm:#fef3c7}
+:root[data-theme=dark]{--bg:#0e1117;--fg:#e5e7eb;--card:#161b22;--bd:#30363d;--atm:#3b2f0b}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--bd);position:sticky;top:0;background:var(--bg);z-index:5}
+h1{font-size:16px;margin:0 8px 0 0}select,input,button{font:inherit;padding:5px 8px;border:1px solid var(--bd);border-radius:6px;background:var(--card);color:var(--fg)}
+button{cursor:pointer}main{padding:12px;max-width:1200px;margin:auto}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{background:var(--card);border:1px solid var(--bd);border-radius:999px;padding:4px 10px;font-size:12px}
+.chip b{font-size:13px}.spot{font-size:20px;font-weight:700}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px;margin-bottom:12px}
+#err{color:#b91c1c;padding:8px;display:none}
+.wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12px;text-align:right}
+th{padding:5px 6px;border-bottom:1px solid var(--bd);font-size:11px;position:sticky;top:0;background:var(--card)}
+td{padding:4px 6px;border-bottom:1px solid var(--bd);position:relative;white-space:nowrap}
+td.k{text-align:center;font-weight:700}tr.atm td{background:var(--atm)}
+.bar{position:absolute;top:2px;bottom:2px;opacity:.25;z-index:0}.cb{background:var(--call);right:0}.pb{background:var(--put);left:0}
+td span{position:relative;z-index:1}.up{color:var(--call)}.dn{color:var(--put)}
+.mark{font-size:10px;background:var(--acc);color:#fff;border-radius:4px;padding:0 4px;margin-left:3px}
+small{opacity:.7}
+.zg{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px;margin-bottom:12px}
+.z{border-radius:10px;padding:8px 10px;border:1px solid var(--bd);border-left-width:5px;background:var(--card);font-size:12px}
+.z.s{border-left-color:var(--put)}.z.d{border-left-color:var(--call)}.z b{font-size:13px}
+.z div{display:flex;justify-content:space-between;padding:1px 0}
+.bias{font-size:13px}.bias ul{margin:6px 0 0;padding-left:18px}.bias li{margin:1px 0}
+.sh{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.sh div{font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Veer Zone</h1>
+  <select id="type"><option>Index</option><option>Stock</option></select>
+  <select id="inst"></select>
+  <input id="custom" placeholder="Symbol" size="9" style="display:none">
+  <select id="expiry"></select>
+  <label>±<input id="n" type="number" value="10" min="5" max="30" style="width:52px"></label>
+  <select id="refresh"><option value="0">Manual</option><option value="3">3s</option><option value="5" selected>5s</option><option value="10">10s</option><option value="30">30s</option></select>
+  <button id="go">🔄</button><button id="theme">🌙</button>
+</header>
+<main>
+  <div id="err"></div>
+  <div class="chips" id="chips"></div>
+  <div class="card bias" id="bias"></div>
+  <div class="zg" id="zones"></div>
+  <div class="card"><svg id="chart" viewBox="0 0 800 220" width="100%"></svg></div>
+  <div class="card wrap"><table id="chain"></table></div>
+  <div class="card"><b>🔀 Shifting</b> &nbsp;<small>cutoff ke pehle/baad volume aur OI kahan gaya</small><br>
+    <input id="cut" type="time" value="09:16"> <button id="shbtn">Nikalo</button>
+    <div id="shout" style="margin-top:6px"></div></div>
+  <small>Sirf support tool hai, trade advice nahi. Data: Upstox.</small>
+</main>
+<script>
+const $=id=>document.getElementById(id);let INS={},KEY="",timer=null;
+const f=(x,d=0)=>x==null?"—":Number(x).toLocaleString("en-IN",{maximumFractionDigits:d,minimumFractionDigits:d});
+const showErr=m=>{const e=$("err");e.style.display=m?"block":"none";e.textContent=m||""};
+async function api(p){const r=await fetch(p);const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||("Error "+r.status));return j}
+async function init(){
+  INS=await api("/api/instruments");fillInst();
+  $("type").onchange=()=>{fillInst();loadExpiries()};$("inst").onchange=()=>{toggleCustom();loadExpiries()};
+  $("custom").onchange=loadExpiries;$("expiry").onchange=load;$("n").onchange=load;$("go").onclick=load;$("shbtn").onclick=runShift;
+  $("refresh").onchange=sched;$("theme").onclick=()=>{const d=document.documentElement;const dk=d.dataset.theme!=="dark";d.dataset.theme=dk?"dark":"";$("theme").textContent=dk?"☀️":"🌙"};
+  await loadExpiries();
+}
+function fillInst(){const idx=$("type").value==="Index";const o=idx?Object.keys(INS.indexes):[...INS.stocks,"✍️ Doosra"];
+  $("inst").innerHTML=o.map(x=>`<option>${x}</option>`).join("");toggleCustom()}
+function toggleCustom(){$("custom").style.display=$("inst").value.startsWith("✍️")?"":"none"}
+async function key(){
+  if($("type").value==="Index")return INS.indexes[$("inst").value];
+  const s=$("inst").value.startsWith("✍️")?$("custom").value:$("inst").value;if(!s)throw new Error("Symbol likho");
+  return (await api("/api/resolve?symbol="+encodeURIComponent(s))).key}
+async function loadExpiries(){try{showErr();KEY=await key();
+  const e=await api("/api/expiries?key="+encodeURIComponent(KEY));
+  $("expiry").innerHTML=e.expiries.map(x=>`<option>${x}</option>`).join("");await load();sched()}catch(e){showErr("⚠️ "+e.message)}}
+function sched(){clearInterval(timer);const s=+$("refresh").value;if(s)timer=setInterval(load,s*1000)}
+async function load(){if(!KEY||!$("expiry").value)return;try{
+  const q=`key=${encodeURIComponent(KEY)}&expiry=${$("expiry").value}&n=${$("n").value}`;
+  const [c,cd]=await Promise.all([api("/api/chain?"+q),api("/api/candles?key="+encodeURIComponent(KEY)).catch(()=>({candles:[]}))]);
+  showErr();renderChips(c);renderZones(c.ana);renderChart(cd.candles,c);window._ana=c.ana;renderChain(c)}catch(e){showErr("⚠️ "+e.message)}}
+function renderChips(c){const ch=(k,v)=>`<span class="chip">${k} <b>${v}</b></span>`;
+  $("chips").innerHTML=`<span class="chip spot">${f(c.spot,2)}</span>`+ch("PCR",c.pcr)+ch("Max Pain",f(c.max_pain))
+   +ch("🎯 POI",`${f(c.poi)} (${c.poi-c.spot>=0?"+":""}${f(c.poi-c.spot)})`)
+   +ch("R (Call OI)",c.top_call_oi.map(x=>f(x)).join(", "))+ch("S (Put OI)",c.top_put_oi.map(x=>f(x)).join(", "))
+   +ch("Naya writing C/P",`${f(c.fresh_call)} / ${f(c.fresh_put)}`)}
+function renderChain(c){
+  const mx=k=>Math.max(1,...c.rows.map(r=>r[k]));const mc=mx("call_oi"),mp=mx("put_oi");
+  const chg=v=>`<span class="${v>=0?"up":"dn"}">${v>0?"+":""}${f(v)}</span>`;
+  const zt={};[...c.ana.zones.oi.supply.map(z=>[z.strike,"S"+z.rank,"#dc2626"]),...c.ana.zones.oi.demand.map(z=>[z.strike,"D"+z.rank,"#16a34a"])].forEach(([k,t,col])=>zt[k]=(zt[k]||"")+`<span class="mark" style="background:${col}">${t}</span>`);
+  const mk=s=>(zt[s]||"")+(s===c.poi?'<span class="mark">POI</span>':"")+(s===c.max_pain?'<span class="mark" style="background:#7c3aed">MP</span>':"");
+  let h=`<tr><th>Vol</th><th>OI Chg</th><th>OI</th><th>IV</th><th>LTP</th><th>Strike</th><th>LTP</th><th>IV</th><th style="text-align:left">OI</th><th>OI Chg</th><th>Vol</th></tr>`;
+  for(const r of c.rows){h+=`<tr class="${r.strike===c.atm?"atm":""}"><td>${f(r.call_vol)}</td><td>${chg(r.call_oi_chg)}</td>
+   <td><div class="bar cb" style="width:${r.call_oi/mc*100}%"></div><span>${f(r.call_oi)}</span></td><td>${f(r.call_iv,1)}</td><td>${f(r.call_ltp,2)}</td>
+   <td class="k">${f(r.strike)}${mk(r.strike)}</td><td>${f(r.put_ltp,2)}</td><td>${f(r.put_iv,1)}</td>
+   <td style="text-align:left"><div class="bar pb" style="width:${r.put_oi/mp*100}%"></div><span>${f(r.put_oi)}</span></td><td>${chg(r.put_oi_chg)}</td><td>${f(r.put_vol)}</td></tr>`}
+  $("chain").innerHTML=h}
+function renderChart(cs,c){const s=$("chart");if(!cs.length){s.innerHTML='<text x="10" y="30" fill="currentColor">Candle data nahi aaya (market band ho sakta hai)</text>';return}
+  const A=c.ana,Zs=[...A.zones.oi.supply,...A.zones.oi.demand];
+  const W=800,H=220,P=30,hi=Math.max(...cs.map(x=>x.h),...Zs.map(z=>z.high),c.top_call_oi[0]),lo=Math.min(...cs.map(x=>x.l),...Zs.map(z=>z.low),c.top_put_oi[0]);
+  const y=v=>P/2+(hi-v)/(hi-lo||1)*(H-P),w=(W-P*2)/cs.length;let o="";
+  const line=(v,col,t)=>`<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="${col}" stroke-dasharray="4 3" opacity=".7"/><text x="${W-4}" y="${y(v)-3}" text-anchor="end" font-size="10" fill="${col}">${t} ${f(v)}</text>`;
+  Zs.forEach(z=>{const col=z.side==="supply"?"#dc2626":"#16a34a",t=y(z.high),b=y(z.low);
+    o+=`<rect x="0" width="${W}" y="${t}" height="${Math.max(3,b-t)}" fill="${col}" opacity=".18"/><text x="4" y="${t-2}" font-size="10" fill="${col}">${z.side==="supply"?"Supply":"Demand"} ${z.rank} ${f(z.strike)}</text>`});
+  o+=line(c.top_call_oi[0],"#dc2626","R")+line(c.top_put_oi[0],"#16a34a","S");
+  cs.forEach((x,i)=>{const up=x.c>=x.o,col=up?"#16a34a":"#dc2626",cx=P+i*w+w/2;
+    o+=`<line x1="${cx}" x2="${cx}" y1="${y(x.h)}" y2="${y(x.l)}" stroke="${col}"/><rect x="${cx-w*.35}" y="${y(Math.max(x.o,x.c))}" width="${w*.7}" height="${Math.max(1,Math.abs(y(x.o)-y(x.c)))}" fill="${col}"/>`});
+  s.innerHTML=o}
+function zcard(z){const sup=z.side==="supply";
+  return `<div class="z ${sup?"s":"d"}"><div><b>${sup?"🔴 Supply":"🟢 Demand"} ${z.rank} · ${f(z.strike)}</b><span>${z.strength} (${f(z.pct)}%)</span></div>
+  <div><span>Zone</span><span>${f(z.low,1)} – ${f(z.high,1)}</span></div>
+  <div><span>Spot se</span><span>${z.dist<0?"andar/paar":f(z.dist,1)+" pts "+(sup?"upar":"niche")}</span></div>
+  <div><span>OI / Vol</span><span>${f(z.oi)} / ${f(z.vol)}</span></div>
+  <div><span>OI badlav</span><span class="${z.chg>=0?"up":"dn"}">${z.chg>0?"+":""}${f(z.chg)} ${z.fresh?"(naya)":"(unwinding)"}</span></div></div>`}
+function renderZones(a){
+  $("bias").innerHTML=`<b>Bias: ${a.bias}</b> <small>(score ${a.points})</small><ul>${a.reasons.map(r=>`<li>${r}</li>`).join("")}</ul>`;
+  const z=a.zones;let h="";
+  for(const [b,t] of [["oi","OI zones"],["vol","Volume zones"]]){
+    const l=[...z[b].supply.slice(0,2),...z[b].demand.slice(0,2)];
+    h+=`<div style="grid-column:1/-1"><b>${t}</b></div>`+l.map(zcard).join("")}
+  $("zones").innerHTML=h}
+const sv=(p)=>p?`${f(p[0])} (${f(p[1])})`:"—";
+const sl=(l)=>l&&l.length?l.map(sv).join(", "):"—";
+async function runShift(){const o=$("shout");o.textContent="Nikal raha hoon… (kuch second lagenge)";
+  try{const r=await api(`/api/shift?key=${encodeURIComponent(KEY)}&expiry=${$("expiry").value}&n=${$("n").value}&cutoff=${$("cut").value}`);
+   const col=(t,d)=>d?`<div><b>${t}</b><br>Cutoff se pehle top vol: ${sv(d.vol_before_top)}<br>Baad mein top vol: ${sl(d.vol_after_top)}<br>OI jama: ${sl(d.oi_add_top)}<br>OI kata: ${sv(d.oi_cut_top)}</div>`:`<div><b>${t}</b><br>data nahi</div>`;
+   o.innerHTML=`<small>${r.n_ok}/${r.n_all} options ka data, cutoff ${r.cut}</small><div class="sh">${col("📞 Call",r.call)}${col("📉 Put",r.put)}</div>`}
+  catch(e){o.textContent="⚠️ "+e.message}}
+init().catch(e=>showErr("⚠️ "+e.message));
+</script>
+</body>
+</html>
